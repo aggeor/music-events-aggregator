@@ -16,6 +16,8 @@ async def save_events_to_db(events: list[dict]):
                 # 2️⃣ Otherwise, try to find event with same title + location
                 query = select(Event).where(
                     and_(
+                        Event.detailsUrl.is_(None),
+                        Event.sourceName == e["sourceName"],
                         Event.title == e["title"],
                         Event.location == e["location"],
                         or_(

@@ -30,15 +30,21 @@ async def run_crawler(crawler_func):
         if not events:
             LOGGER.warning(f"No events returned from {crawler_func.__name__}")
             return
-        print_serialized(events)
+        if "--once" not in sys.argv:
+            print_serialized(events)
         await save_events_to_db(events)
         LOGGER.info(f"Saved {len(events)} events from {crawler_func.__name__}")
+        return True
     except Exception as e:
         LOGGER.error(f"❌ Error running {crawler_func.__name__}: {e}")
 
 async def main():
+    failed = []
     for crawler in CRAWLERS:
-        await run_crawler(crawler)
+        if not await run_crawler(crawler):
+            failed.append(crawler.__name__)
+    if failed and "--once" in sys.argv:
+        raise RuntimeError(f"Failed or empty sources: {failed}")
 
 async def run_with_timeout(timeout_minutes: int = 30):
     """Run main with a timeout; restart script if timeout is reached."""
@@ -55,4 +61,4 @@ async def run_with_timeout(timeout_minutes: int = 30):
             os.execv(python, [python] + sys.argv)
 
 if __name__ == "__main__":
-    asyncio.run(run_with_timeout())
+    asyncio.run(main() if "--once" in sys.argv else run_with_timeout())
