@@ -1,6 +1,6 @@
 # Supabase cutover
 
-The default branch runs the seven Python crawlers in order. GitHub Actions uses
+The default branch runs the six Python crawlers in order. GitHub Actions uses
 the session pooler on port 5432, a dedicated writer role and DB_SSL=require.
 Set SUPABASE_DB_URL in Actions secrets to the writer connection URI. Never
 use the project administrator credential in Actions. The writer needs USAGE

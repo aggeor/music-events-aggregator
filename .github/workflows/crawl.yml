@@ -1,11 +1,6 @@
 name: Crawl music events
 on:
   workflow_dispatch:
-    inputs:
-      ticketmaster_only:
-        description: Run only Ticketmaster and fail if it returns no events
-        type: boolean
-        default: false
   schedule:
     - cron: '30 23 * * *'
       timezone: Europe/Athens
@@ -29,7 +24,6 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: xvfb-run -a python main.py --once
         env:
-          TICKETMASTER_ONLY: ${{ inputs.ticketmaster_only }}
           TZ: Europe/Athens
           DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
           DB_SSL: require

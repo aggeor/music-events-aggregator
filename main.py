@@ -7,7 +7,6 @@ from crawler.iereies_tis_nychtas import crawl_iereies
 from crawler.aptaliko import crawl_aptaliko
 from crawler.clubber import crawl_clubber
 from crawler.more_com import crawl_more_com
-from crawler.ticketmaster import crawl_ticketmaster
 from crawler.ticketservices import crawl_ticketservices
 from database.crud import save_events_to_db
 from utils.helper import print_serialized, LOGGER
@@ -19,7 +18,6 @@ CRAWLERS = [
     crawl_athinorama,
     crawl_clubber,
     crawl_more_com,
-    crawl_ticketmaster,
     crawl_ticketservices
 ]
 
@@ -46,8 +44,7 @@ async def run_crawler(crawler_func):
 async def main():
     failed = []
     empty = []
-    sources = [crawl_ticketmaster] if os.getenv("TICKETMASTER_ONLY") == "true" else CRAWLERS
-    for crawler in sources:
+    for crawler in CRAWLERS:
         result = await run_crawler(crawler)
         if result is False:
             empty.append(crawler.__name__)
@@ -56,7 +53,7 @@ async def main():
     if "--once" in sys.argv:
         for name in empty:
             print(f"::warning::{name} returned no events. Existing rows retained.")
-        if failed or len(empty) == len(sources):
+        if failed or len(empty) == len(CRAWLERS):
             raise RuntimeError(f"Failed sources: {failed}, empty sources: {empty}")
 
 async def run_with_timeout(timeout_minutes: int = 30):
