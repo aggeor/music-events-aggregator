@@ -36,7 +36,7 @@ switching clients. Never clean the project or replace rows from rehearsal.
 Back up the verified target. Change the writer to public with narrowly scoped
 RLS policies and verify using a new connection. Run once manually. Only after
 validation set the Actions variable CRAWL_ENABLED=true for 23:30 Europe/Athens.
-Empty or failed sources fail the job after the remaining sources run.
+Empty sources emit warnings. Exceptions or a completely empty run fail the job.
 Successful sources commit independently. Inspect them before retrying.
 
 ## Rollback

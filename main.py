@@ -32,7 +32,7 @@ async def run_crawler(crawler_func):
             events = await crawler_func()
         if not events:
             LOGGER.warning(f"No events returned from {crawler_func.__name__}")
-            return
+            return False
         if "--once" not in sys.argv:
             print_serialized(events)
         await save_events_to_db(events)
@@ -45,11 +45,18 @@ async def run_crawler(crawler_func):
 
 async def main():
     failed = []
+    empty = []
     for crawler in CRAWLERS:
-        if not await run_crawler(crawler):
+        result = await run_crawler(crawler)
+        if result is False:
+            empty.append(crawler.__name__)
+        elif result is None:
             failed.append(crawler.__name__)
-    if failed and "--once" in sys.argv:
-        raise RuntimeError(f"Failed or empty sources: {failed}")
+    if "--once" in sys.argv:
+        for name in empty:
+            print(f"::warning::{name} returned no events. Existing rows retained.")
+        if failed or len(empty) == len(CRAWLERS):
+            raise RuntimeError(f"Failed sources: {failed}, empty sources: {empty}")
 
 async def run_with_timeout(timeout_minutes: int = 30):
     """Run main with a timeout; restart script if timeout is reached."""
