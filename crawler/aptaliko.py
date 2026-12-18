@@ -125,7 +125,7 @@ async def crawl_aptaliko():
                 event["sourceName"] = "aptaliko.gr"
                 event["sourceUrl"] = BASE_URL
 
-            all_events.extend(page_data)
+                all_events.append(event)
 
             # Check if there's a next page
             html_result = await crawler.arun(

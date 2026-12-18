@@ -26,7 +26,10 @@ CRAWLERS = [
 async def run_crawler(crawler_func):
     """Run a single crawler, print and save results."""
     try:
-        events = await crawler_func()
+        if "--once" in sys.argv:
+            events = await asyncio.wait_for(crawler_func(), timeout=300)
+        else:
+            events = await crawler_func()
         if not events:
             LOGGER.warning(f"No events returned from {crawler_func.__name__}")
             return
@@ -35,6 +38,8 @@ async def run_crawler(crawler_func):
         await save_events_to_db(events)
         LOGGER.info(f"Saved {len(events)} events from {crawler_func.__name__}")
         return True
+    except asyncio.TimeoutError:
+        LOGGER.error("Timed out crawling %s", crawler_func.__name__)
     except Exception as e:
         LOGGER.error(f"❌ Error running {crawler_func.__name__}: {e}")
 
