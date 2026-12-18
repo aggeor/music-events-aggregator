@@ -46,7 +46,8 @@ async def run_crawler(crawler_func):
 async def main():
     failed = []
     empty = []
-    for crawler in CRAWLERS:
+    sources = [crawl_ticketmaster] if os.getenv("TICKETMASTER_ONLY") == "true" else CRAWLERS
+    for crawler in sources:
         result = await run_crawler(crawler)
         if result is False:
             empty.append(crawler.__name__)
@@ -55,7 +56,7 @@ async def main():
     if "--once" in sys.argv:
         for name in empty:
             print(f"::warning::{name} returned no events. Existing rows retained.")
-        if failed or len(empty) == len(CRAWLERS):
+        if failed or len(empty) == len(sources):
             raise RuntimeError(f"Failed sources: {failed}, empty sources: {empty}")
 
 async def run_with_timeout(timeout_minutes: int = 30):

@@ -1,13 +1,14 @@
 import json
+import os
 from datetime import datetime
 from urllib.parse import urljoin
 
 from crawl4ai import AsyncWebCrawler, CrawlerRunConfig, CacheMode
 from crawl4ai import JsonCssExtractionStrategy
 
+from crawler.ticketmaster_discovery import discover_events
 from utils.helper import LOGGER
 
-CURRENT_YEAR = datetime.now().year
 BASE_URL = "https://www.ticketmaster.gr/_sce_category_s_Music.html"
 
 
@@ -28,7 +29,10 @@ def fix_url(url: str, base: str = "https://www.ticketmaster.gr/"):
 
 
 async def crawl_ticketmaster():
-    LOGGER.info(f"Crawling ticketmaster.gr")
+    key = os.getenv("TICKETMASTER_API_KEY", "").strip()
+    if key:
+        return await discover_events(key)
+    LOGGER.info("No Discovery key configured. Checking Ticketmaster.gr listing.")
     LOGGER.info(f"URL: {BASE_URL}")
 
     # Extraction schema
@@ -51,6 +55,10 @@ async def crawl_ticketmaster():
     async with AsyncWebCrawler(verbose=True) as crawler:
         result = await crawler.arun(url=BASE_URL, config=config)
 
+        LOGGER.info("Ticketmaster listing HTTP %s, %d HTML characters", result.status_code, len(result.html or ""))
+        if result.status_code in (403, 429):
+            LOGGER.warning("Ticketmaster.gr HTTP %s. Configure TICKETMASTER_API_KEY for Discovery.", result.status_code)
+            return []
         if not result.success:
             LOGGER.error(f"Crawl failed: {result.error_message}")
             return []
