@@ -1,7 +1,9 @@
 import asyncio
+import re
 from datetime import datetime, timedelta
 from urllib.parse import urljoin
-from playwright.async_api import async_playwright
+import requests
+from bs4 import BeautifulSoup
 
 from utils.helper import LOGGER
 
@@ -22,36 +24,6 @@ ENGLISH_MONTHS = {
 }
 
 MAX_RETRIES = 3
-async def scroll_until_footer(page, pause=0.8):
-    footer_selector = "div.footer__copyright"
-
-    footer_exists = await page.query_selector(footer_selector)
-    LOGGER.info(f"Footer exists: {footer_exists is not None}")
-    scroll_count = 0
-    while True:
-        try:
-            footer_visible = await page.evaluate(f"""
-                () => {{
-                    const el = document.querySelector("{footer_selector}");
-                    if (!el) return false;
-                    const rect = el.getBoundingClientRect();
-                    return rect.top <= window.innerHeight;
-                }}
-            """)
-        except Exception as e:
-            LOGGER.warning(f"scroll_until_footer evaluate failed: {e}, retrying...")
-            await asyncio.sleep(1)
-            continue
-
-        if footer_visible:
-            LOGGER.info(f"✅ Footer reached after {scroll_count} scrolls")
-            break
-
-        scroll_count += 1
-        LOGGER.info(f"Scrolling attempt {scroll_count}... still not at footer")
-        await page.mouse.wheel(0, 400)
-        await asyncio.sleep(pause)
-
 # Find substring of month in GREEK_MONTHS
 # ex. ΣΕΠ in ΣΕΠΤΕΜΒΡΙΟΥ
 def find_greek_month(substring: str):
@@ -69,6 +41,17 @@ def parse_greek_date(date_text: str):
 
     now = datetime.now()
     start_dt = end_dt = None
+
+    numeric = re.findall(r"(\d{1,2})/(\d{1,2})", date_text)
+    grouped = re.search(r"(\d{1,2})(?:,\d{1,2})+/(\d{1,2})", date_text)
+    if grouped:
+        numeric.insert(0, grouped.groups())
+    if numeric:
+        dates = []
+        for day, month in numeric:
+            year = now.year + int(int(month) < now.month)
+            dates.append(datetime(year, int(month), int(day), 21))
+        return min(dates), max(dates)
 
     # Single day Greek format: "18 Σεπτεμβριου"
     if len(parts) == 2 and "/" not in parts[1]:
@@ -115,6 +98,7 @@ def parse_greek_date(date_text: str):
             end_year = now.year
             if start_month < now.month:
                 start_year += 1
+            end_year = start_year
             if end_month < start_month or (end_month == start_month and end_day < start_day):
                 end_year += 1
             start_dt = datetime(start_year, start_month, start_day)
@@ -125,80 +109,36 @@ def parse_greek_date(date_text: str):
     return start_dt, end_dt
 
 async def crawl_more_com_once():
-    LOGGER.info("🚀 Starting crawl for more.com")
-
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=False,
-            args=["--disable-http2", "--disable-blink-features=AutomationControlled"]
-        )
-        page = await browser.new_page(
-            viewport={"width": 1280, "height": 2000}
-        )
-
-        LOGGER.info(f"Navigating to {BASE_URL}")
-        await page.goto(BASE_URL, wait_until="domcontentloaded",timeout=60000)
-
-        # Accept cookies automatically
+    # Cards and lazy image URLs are already present in the initial response.
+    response = await asyncio.to_thread(requests.get, BASE_URL, timeout=30)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.content, "html.parser")
+    cards = soup.select("a.play-template__main[href]")
+    if not cards:
+        raise ValueError("No More.com event cards")
+    results = []
+    for card in cards:
+        title = card.select_one("h3.playinfo__title")
+        date = card.select_one("time.playinfo__date")
+        if not title or not date:
+            continue
         try:
-            LOGGER.info("Checking for cookie popup...")
-            cookie_button = await page.wait_for_selector("a.cc-btn.cc-btn--accept", timeout=10000)
-            if cookie_button:
-                await cookie_button.click()
-                LOGGER.info("✅ Accepted cookies")
-                await asyncio.sleep(1)
-        except Exception:
-            LOGGER.info("No cookie popup found")
+            start, end = parse_greek_date(date.get_text(strip=True))
+        except (ValueError, AttributeError):
+            LOGGER.warning("Unrecognized More.com date: %s", date.get_text(strip=True))
+            continue
+        venue = card.select_one("div.playinfo__venue")
+        image = card.select_one("aside.playimage img")
+        src = (image.get("data-original") or image.get("src")) if image else None
+        results.append(dict(
+            title=title.get_text(strip=True), start_date=start, end_date=end,
+            location=venue.get_text(strip=True) if venue else None,
+            imageUrl=urljoin(BASE_URL, src) if src else None,
+            detailsUrl=urljoin(BASE_URL, card["href"]),
+            sourceName="more.com", sourceUrl=BASE_URL,
+        ))
+    return results
 
-        LOGGER.info("Scrolling until footer...")
-        await scroll_until_footer(page)
-
-        LOGGER.info("Extracting event elements...")
-        events = await page.query_selector_all("a.play-template__main")
-        LOGGER.info(f"Found {len(events)} events")
-
-        results = []
-        for idx, event_el in enumerate(events, start=1):
-            try:
-                LOGGER.info(f"Parsing event {idx}/{len(events)}...")
-                title_el = await event_el.query_selector("h3.playinfo__title")
-                title = await title_el.inner_text() if title_el else None
-
-                loc_el = await event_el.query_selector("div.playinfo__venue")
-                location = await loc_el.inner_text() if loc_el else None
-
-                details_url = await event_el.get_attribute("href")
-                img_el = await event_el.query_selector("aside.playimage img")
-                image_url = await img_el.get_attribute("src") if img_el else None
-
-                date_el = await event_el.query_selector("time.playinfo__date")
-                date_text = await date_el.inner_text() if date_el else ""
-
-                start_date, end_date = parse_greek_date(date_text)
-
-                if details_url and details_url.startswith("/"):
-                    details_url = urljoin("https://www.more.com", details_url)
-                if image_url and image_url.startswith("/"):
-                    image_url = urljoin("https://www.more.com", image_url)
-
-                results.append({
-                    "title": title,
-                    "location": location,
-                    "detailsUrl": details_url,
-                    "imageUrl": image_url,
-                    "start_date": start_date,
-                    "end_date": end_date,
-                    "sourceName": "more.com",
-                    "sourceUrl": BASE_URL
-                })
-            except Exception as e:
-                LOGGER.warning(f"⚠️ Failed to parse event {idx}: {e}")
-                continue
-
-        LOGGER.info(f"✅ Completed crawling more.com ({len(results)} events parsed)")
-        await browser.close()
-        return results
-    
 
 async def crawl_more_com():
     for attempt in range(1, MAX_RETRIES + 1):
