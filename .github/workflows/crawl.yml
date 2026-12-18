@@ -32,5 +32,4 @@ jobs:
           TICKETMASTER_ONLY: ${{ inputs.ticketmaster_only }}
           TZ: Europe/Athens
           DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
-          TICKETMASTER_API_KEY: ${{ secrets.TICKETMASTER_API_KEY }}
           DB_SSL: require

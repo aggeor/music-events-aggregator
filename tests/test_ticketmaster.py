@@ -1,45 +1,32 @@
+import json
 import unittest
 from datetime import datetime
 from unittest.mock import Mock, patch
 
-import requests
-
-from crawler.ticketmaster_discovery import discover_events, parse_event
+from crawler.ticketmaster import crawl_ticketmaster
 
 
-def event(name):
-    return {"name": name, "url": "https://www.ticketmaster.gr/" + name,
-            "dates": {"start": {"dateTime": "2026-07-14T21:30:00Z"}}}
+class TicketmasterTests(unittest.IsolatedAsyncioTestCase):
+    @patch("crawler.ticketmaster.AsyncWebCrawler")
+    async def test_blocked_listing_returns_no_updates(self, browser):
+        crawler = browser.return_value.__aenter__.return_value
+        for status in (403, 429):
+            crawler.arun.return_value = Mock(status_code=status, html="Blocked")
+            with self.assertLogs(level="WARNING") as logs:
+                self.assertEqual(await crawl_ticketmaster(), [])
+            self.assertIn(str(status), logs.output[0])
 
-
-class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
-    def test_dates(self):
-        item = event("show")
-        self.assertEqual(parse_event(item)["start_date"], datetime(2026, 7, 15, 0, 30))
-        item["dates"]["start"] = {"localDate": "2026-12-20", "localTime": "21:00"}
-        self.assertEqual(parse_event(item)["end_date"], datetime(2026, 12, 20, 21))
-        self.assertIsNone(parse_event({"name": "undated"}))
-
-    @patch("crawler.ticketmaster_discovery.requests.get")
-    async def test_paging(self, get):
-        def page(names):
-            response = Mock(status_code=200)
-            response.json.return_value = {"page": {"totalPages": 2},
-                                          "_embedded": {"events": [event(n) for n in names]}}
-            return response
-        get.side_effect = [page(["a"]), page(["a", "b"])]
-        self.assertEqual(len(await discover_events("test")), 2)
-        params = get.call_args.kwargs["params"]
-        self.assertEqual((params["countryCode"], params["classificationName"], params["page"]),
-                         ("GR", "music", 1))
-
-    @patch("crawler.ticketmaster_discovery.requests.get")
-    async def test_errors_hide_credentials(self, get):
-        get.side_effect = requests.Timeout("apikey=private")
-        with self.assertRaises(RuntimeError) as error:
-            await discover_events("private")
-        self.assertNotIn("private", str(error.exception))
-        get.side_effect = None
-        get.return_value.status_code = 401
-        with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
-            await discover_events("private")
+    @patch("crawler.ticketmaster.AsyncWebCrawler")
+    async def test_listing_maps_dates_and_links(self, browser):
+        crawler = browser.return_value.__aenter__.return_value
+        crawler.arun.return_value = Mock(
+            status_code=200, html="<html></html>", success=True,
+            extracted_content=json.dumps([{
+                "title": "Show", "detailsUrl": "/show",
+                "start_date": "2027-01-02 20:00:00.0",
+            }]),
+        )
+        event, = await crawl_ticketmaster()
+        self.assertEqual(event["start_date"], datetime(2027, 1, 2, 20))
+        self.assertEqual(event["detailsUrl"], "https://www.ticketmaster.gr/show")
+        self.assertEqual(event["sourceName"], "ticketmaster.gr")
